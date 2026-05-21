@@ -1,0 +1,520 @@
+﻿// ============================================================
+//   PDA SIMULATOR — Pushdown Automata for Syntax Parsing
+// ============================================================
+//
+//   This program checks if a given input string has VALID
+//   syntax or not — just like a compiler does!
+//
+//   IMPORTANT NOTE:
+//   Input must contain SPACES between all tokens.
+//
+//   Correct Example:
+//   if ( x > 5 ) { x + 5 ; }
+//
+//   Wrong Example:
+//   if(x>5){x+5;}
+//
+// ============================================================
+
+#include <iostream>
+#include <stack>
+#include <vector>
+#include <string>
+#include <map>
+#include <set>
+#include <sstream>
+#include <iomanip>
+#include <cctype>
+
+using namespace std;
+
+// ── PART 1: LIST OF ALL GRAMMAR WORDS ───────────────────────
+
+set<string> GRAMMAR_WORDS = 
+{
+    "Program",
+    "StmtList",
+    "Statement",
+    "IfStmt",
+    "ExprStmt",
+    "Condition",
+    "CompOp",
+    "Expr",
+    "Expr'",
+    "Term",
+    "Term'",
+    "Factor"
+};
+
+// ── PART 2: THE PREDICT TABLE ───────────────────────────────
+
+map<pair<string, string>, vector<string>> PREDICT_TABLE = {
+
+    // Program
+    {{"Program", "if"},  {"StmtList"}},
+    {{"Program", "id"},  {"StmtList"}},
+    {{"Program", "num"}, {"StmtList"}},
+
+    // StmtList
+    {{"StmtList", "if"},  {"Statement", "StmtList"}},
+    {{"StmtList", "id"},  {"Statement", "StmtList"}},
+    {{"StmtList", "num"}, {"Statement", "StmtList"}},
+    {{"StmtList", "}"},   {}},
+    {{"StmtList", "$"},   {}},
+
+    // Statement
+    {{"Statement", "if"},  {"IfStmt"}},
+    {{"Statement", "id"},  {"ExprStmt"}},
+    {{"Statement", "num"}, {"ExprStmt"}},
+    {{"Statement", "("},   {"ExprStmt"}},
+
+    // IfStmt
+    {{"IfStmt", "if"},
+        {"if", "(", "Condition", ")", "{", "StmtList", "}"}},
+
+        // ExprStmt
+        {{"ExprStmt", "id"},  {"Expr", ";"}},
+        {{"ExprStmt", "num"}, {"Expr", ";"}},
+        {{"ExprStmt", "("},   {"Expr", ";"}},
+
+        // Condition
+        {{"Condition", "id"},  {"Expr", "CompOp", "Expr"}},
+        {{"Condition", "num"}, {"Expr", "CompOp", "Expr"}},
+        {{"Condition", "("},   {"Expr", "CompOp", "Expr"}},
+
+        // CompOp
+        {{"CompOp", ">"},  {">"}},
+        {{"CompOp", "<"},  {"<"}},
+        {{"CompOp", "=="}, {"=="}},
+        {{"CompOp", "!="}, {"!="}},
+        {{"CompOp", "<="}, {"<="}},
+        {{"CompOp", ">="}, {">="}},
+
+        // Expr
+        {{"Expr", "id"},  {"Term", "Expr'"}},
+        {{"Expr", "num"}, {"Term", "Expr'"}},
+        {{"Expr", "("},   {"Term", "Expr'"}},
+
+        // Expr'
+        {{"Expr'", "+"},  {"+", "Term", "Expr'"}},
+        {{"Expr'", "-"},  {"-", "Term", "Expr'"}},
+
+        {{"Expr'", ")"},  {}},
+        {{"Expr'", ";"},  {}},
+        {{"Expr'", "}"},  {}},
+        {{"Expr'", "$"},  {}},
+
+        {{"Expr'", ">"},  {}},
+        {{"Expr'", "<"},  {}},
+        {{"Expr'", "=="}, {}},
+        {{"Expr'", "!="}, {}},
+        {{"Expr'", "<="}, {}},
+        {{"Expr'", ">="}, {}},
+
+        // Term
+        {{"Term", "id"},  {"Factor", "Term'"}},
+        {{"Term", "num"}, {"Factor", "Term'"}},
+        {{"Term", "("},   {"Factor", "Term'"}},
+
+        // Term'
+        {{"Term'", "*"}, {"*", "Factor", "Term'"}},
+        {{"Term'", "/"}, {"/", "Factor", "Term'"}},
+
+        {{"Term'", "+"},  {}},
+        {{"Term'", "-"},  {}},
+        {{"Term'", ")"},  {}},
+        {{"Term'", ";"},  {}},
+        {{"Term'", "}"},  {}},
+        {{"Term'", "$"},  {}},
+
+        {{"Term'", ">"},  {}},
+        {{"Term'", "<"},  {}},
+        {{"Term'", "=="}, {}},
+        {{"Term'", "!="}, {}},
+        {{"Term'", "<="}, {}},
+        {{"Term'", ">="}, {}},
+
+        // Factor
+        {{"Factor", "id"},  {"id"}},
+        {{"Factor", "num"}, {"num"}},
+        {{"Factor", "("},   {"(", "Expr", ")"}}
+};
+
+// ── PART 3: TOKENIZER ───────────────────────────────────────
+
+vector<string> tokenize(string input) {
+
+    vector<string> tokens;
+
+    stringstream ss(input);
+    string word;
+
+    set<string> keywords = { "if" };
+
+    set<string> valid_symbols = {
+        "(", ")", "{", "}", ";",
+        "+", "-", "*", "/",
+        ">", "<", ">=", "<=",
+        "==", "!="
+    };
+
+    while (ss >> word) {
+
+        // Comparison operators
+        if (word == "==" || word == "!=" ||
+            word == "<=" || word == ">=") {
+
+            tokens.push_back(word);
+        }
+
+        // Keywords
+        else if (keywords.count(word)) {
+
+            tokens.push_back(word);
+        }
+
+        // Identifier validation
+        // Project restriction:
+        // only single-letter variables allowed
+
+        else if (isalpha(word[0])) {
+
+            if (word.length() == 1 && isalpha(word[0])) {
+
+                tokens.push_back("id");
+            }
+            else {
+
+                cout << "\nERROR: Invalid identifier -> "
+                    << word << "\n";
+
+                exit(0);
+            }
+        }
+
+        // Number validation
+        else if (isdigit(word[0])) {
+
+            bool valid = true;
+
+            for (char c : word) {
+
+                if (!isdigit(c)) {
+
+                    valid = false;
+                    break;
+                }
+            }
+
+            if (valid) {
+
+                tokens.push_back("num");
+            }
+            else {
+
+                cout << "\nERROR: Invalid number -> "
+                    << word << "\n";
+
+                exit(0);
+            }
+        }
+
+        // Symbols
+        else if (valid_symbols.count(word)) {
+
+            tokens.push_back(word);
+        }
+
+        // Invalid token
+        else {
+
+            cout << "\nERROR: Invalid symbol -> "
+                << word << "\n";
+
+            exit(0);
+        }
+    }
+
+    // End marker
+    tokens.push_back("$");
+
+    return tokens;
+}
+
+// ── PART 4: PDA FUNCTION ────────────────────────────────────
+
+bool run_pda(string input_string) {
+
+    // Empty input validation
+    if (input_string.empty()) {
+
+        cout << "\nERROR: Empty input string!\n";
+        return false;
+    }
+
+    cout << "\n";
+    cout << "================================================================\n";
+    cout << "  INPUT  : " << input_string << "\n";
+    cout << "================================================================\n";
+
+    vector<string> tokens = tokenize(input_string);
+
+    cout << "  TOKENS : [ ";
+
+    for (string t : tokens)
+        cout << t << " ";
+
+    cout << "]\n";
+
+    cout << "----------------------------------------------------------------\n";
+
+    cout << left
+        << setw(6) << "STEP"
+        << setw(18) << "STACK TOP"
+        << setw(15) << "NEXT INPUT"
+        << "ACTION\n";
+
+    cout << "----------------------------------------------------------------\n";
+
+    stack<string> stk;
+
+    stk.push("Z0");
+    stk.push("Program");
+
+    int pointer = 0;
+    int step = 0;
+
+    while (true) {
+
+        // Stack safety
+        if (stk.empty()) {
+
+            cout << "\nERROR: Stack became empty unexpectedly!\n";
+            return false;
+        }
+
+        // Pointer safety
+        if (pointer >= tokens.size()) {
+
+            cout << "\nERROR: Input pointer out of bounds!\n";
+            return false;
+        }
+
+        step++;
+
+        string current_input = tokens[pointer];
+        string stack_top = stk.top();
+
+        // ACCEPT
+        if (stack_top == "Z0" && current_input == "$") {
+
+            stk.pop();
+
+            cout << left
+                << setw(6) << step
+                << setw(18) << "Z0"
+                << setw(15) << "$"
+                << "POP Z0 -> go to accept state qf\n";
+
+            cout << "----------------------------------------------------------------\n";
+
+            cout << "\nACCEPTED! This is valid syntax!\n\n";
+
+            return true;
+        }
+
+        // Stack ended early
+        if (stack_top == "Z0" && current_input != "$") {
+
+            cout << "----------------------------------------------------------------\n";
+
+            cout << "\nREJECTED! Stack finished before input did!\n";
+
+            cout << "Extra tokens: ";
+
+            while (pointer < tokens.size()) {
+
+                cout << tokens[pointer] << " ";
+                pointer++;
+            }
+
+            cout << "\n\n";
+
+            return false;
+        }
+
+        // Input ended early
+        if (current_input == "$"
+            && stack_top != "Z0"
+            && !GRAMMAR_WORDS.count(stack_top)) {
+
+            cout << "----------------------------------------------------------------\n";
+
+            cout << "\nREJECTED! Input finished but stack still waiting for: '"
+                << stack_top << "'\n\n";
+
+            return false;
+        }
+
+        // GRAMMAR WORD
+        if (GRAMMAR_WORDS.count(stack_top)) {
+
+            pair<string, string> key =
+            { stack_top, current_input };
+
+            if (PREDICT_TABLE.find(key)
+                == PREDICT_TABLE.end()) {
+
+                cout << left
+                    << setw(6) << step
+                    << setw(18) << stack_top
+                    << setw(15) << current_input
+                    << "No rule found! REJECTED\n";
+
+                cout << "----------------------------------------------------------------\n";
+
+                cout << "\nREJECTED! No rule for ('"
+                    << stack_top
+                    << "', '"
+                    << current_input
+                    << "')\n\n";
+
+                return false;
+            }
+
+            vector<string> replacement =
+                PREDICT_TABLE[key];
+
+            stk.pop();
+
+            string action = "";
+
+            if (replacement.empty()) {
+
+                action =
+                    "POP '" + stack_top +
+                    "' -> PUSH nothing";
+            }
+
+            else {
+
+                action =
+                    "POP '" + stack_top +
+                    "' -> PUSH [ ";
+
+                for (int i = 0;
+                    i < replacement.size();
+                    i++) {
+
+                    action += replacement[i];
+
+                    if (i < replacement.size() - 1)
+                        action += ", ";
+                }
+
+                action += " ]";
+            }
+
+            cout << left
+                << setw(6) << step
+                << setw(18) << stack_top
+                << setw(15) << current_input
+                << action << "\n";
+
+            // Push reverse
+            for (int i = replacement.size() - 1;
+                i >= 0;
+                i--) {
+
+                stk.push(replacement[i]);
+            }
+        }
+
+        // TERMINAL SYMBOL
+        else {
+
+            if (stack_top == current_input) {
+
+                string action =
+                    "MATCH '" + stack_top +
+                    "' -> POP stack, advance input";
+
+                cout << left
+                    << setw(6) << step
+                    << setw(18) << stack_top
+                    << setw(15) << current_input
+                    << action << "\n";
+
+                stk.pop();
+                pointer++;
+            }
+
+            else {
+
+                cout << left
+                    << setw(6) << step
+                    << setw(18) << stack_top
+                    << setw(15) << current_input
+                    << "NO MATCH! REJECTED\n";
+
+                cout << "----------------------------------------------------------------\n";
+
+                cout << "\nREJECTED! Expected '"
+                    << stack_top
+                    << "' but got '"
+                    << current_input
+                    << "'\n\n";
+
+                return false;
+            }
+        }
+    }
+}
+
+// ── PART 5: MAIN FUNCTION ───────────────────────────────────
+
+int main() {
+
+    /*cout << "\n";
+    cout << "========================================\n";
+    cout << "  ACCEPTED STRINGS\n";
+    cout << "========================================\n";
+
+    run_pda("x + 5 ;");
+
+    run_pda("if ( x > 5 ) { x + 5 ; }");
+
+    run_pda("if ( x != 5 ) { x + 5 ; x * 5 ; }");
+
+    run_pda("x * ( 5 + x ) ;");
+
+    cout << "\n";
+    cout << "========================================\n";
+    cout << "  REJECTED STRINGS\n";
+    cout << "========================================\n";
+
+    run_pda("if x > 5 ) { x ; }");
+
+    run_pda("x + * 5 ;");
+
+    run_pda("x + 5");
+
+    run_pda("{ x + 5 ; }");
+
+    run_pda("if ( x > 5 ) x + 5 ;");*/
+
+
+    string input;
+
+    cout << "=================================================\n";
+    cout << "           PDA Syntax Parser\n";
+    cout << "==================================================\n";
+
+    cout << "\nEnter input string:\n";
+
+    getline(cin, input);
+
+    run_pda(input);
+
+    return 0;
+}
